@@ -19,7 +19,7 @@ describe('Layout component', () => {
     expect(skipLink).toHaveAttribute('href', '#main-content')
   })
 
-  it('renders main content area with id="main-content" and tabIndex="-1"', () => {
+  it('Renders main content area with id="main-content" and tabIndex="-1"', () => {
     render(
       <MemoryRouter>
         <Layout>
