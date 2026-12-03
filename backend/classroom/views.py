@@ -22,6 +22,7 @@ from asgiref.sync import async_to_sync
 from channels.layers import get_channel_layer
 
 from authentication.jwt_auth import get_user_from_request
+from authentication.models import UserProfile
 from classroom.models import (
 	Classroom, ClassroomInvitation, ClassroomNote, ClassroomNotification,
 	DisplayedClassroomNote, Enrollment, ClassroomSession, StudentAttendanceRecord,
