@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
+import { apiFetch } from './apiClient'
 import { Plus, School, ArrowRight, BookOpen, Users, Radio } from 'lucide-react'
 
 function TeacherDashboard({ refreshMe, accessToken, setAccessToken }) {
