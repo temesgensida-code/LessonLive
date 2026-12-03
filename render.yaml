@@ -5,38 +5,35 @@ services:
     rootDir: backend
     buildCommand: "./build.sh"
     startCommand: "python manage.py migrate && daphne -b 0.0.0.0 -p $PORT backend.asgi:application"
+    healthCheckPath: /healthz/
     envVars:
       - key: PYTHON_VERSION
-        value: 3.11.0
+        value: 3.14.7
       - key: DATABASE_URL
-        fromDatabase:
-          name: lessonlive-db
-          property: connectionString
-      - key: REDIS_URL
-        fromService:
-          type: redis
-          name: lessonlive-redis
-          property: connectionString
+        sync: false # Set to external Neon PostgreSQL URL (e.g. postgresql://...?sslmode=require)
       - key: DJANGO_SECRET_KEY
+        generateValue: true
+      - key: CRON_SECRET
         generateValue: true
       - key: DEBUG
         value: "false"
       - key: ALLOWED_HOSTS
         value: "*"
       - key: CORS_ALLOWED_ORIGINS
-        value: "https://lessonlive.netlify.app"
+        value: "https://lesson-live.vercel.app"
       - key: CSRF_TRUSTED_ORIGINS
-        value: "https://lessonlive.netlify.app"
+        value: "https://lesson-live.vercel.app"
       - key: FRONTEND_BASE_URL
-        value: "https://lessonlive.netlify.app"
-
-  - type: redis
-    name: lessonlive-redis
-    ipAllowList: [] # only allow internal connections
-    plan: free
-
-databases:
-  - name: lessonlive-db
-    databaseName: lessonlive
-    user: lessonlive
-    plan: free
+        value: "https://lesson-live.vercel.app"
+      - key: JWT_REFRESH_COOKIE_SECURE
+        value: "true"
+      - key: JWT_REFRESH_COOKIE_SAMESITE
+        value: "None"
+      - key: LIVEKIT_API_KEY
+        sync: false
+      - key: LIVEKIT_API_SECRET
+        sync: false
+      - key: RESEND_API_KEY
+        sync: false
+      - key: RESEND_FROM_EMAIL
+        sync: false

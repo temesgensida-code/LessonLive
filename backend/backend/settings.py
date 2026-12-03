@@ -11,8 +11,9 @@ https://docs.djangoproject.com/en/6.0/ref/settings/
 """
 
 import os
-from pathlib import Path
 from datetime import timedelta
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
 import dj_database_url
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
@@ -70,7 +71,16 @@ elif not DEBUG and not ALLOWED_HOSTS:
 # CSRF Trusted Origins for Django Admin and API
 CSRF_TRUSTED_ORIGINS = _env_list('CSRF_TRUSTED_ORIGINS')
 if not CSRF_TRUSTED_ORIGINS:
-    CSRF_TRUSTED_ORIGINS = default_frontend_origins
+    CSRF_TRUSTED_ORIGINS = list(default_frontend_origins)
+
+render_host = os.environ.get('RENDER_EXTERNAL_HOSTNAME', '').strip()
+if render_host:
+    render_origin = f"https://{render_host}"
+    if render_origin not in CSRF_TRUSTED_ORIGINS:
+        CSRF_TRUSTED_ORIGINS.append(render_origin)
+
+if not DEBUG:
+    SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
 
 if not DEBUG and SECRET_KEY in {'', 'django-insecure-dev-only-change-me'}:
     raise RuntimeError('DJANGO_SECRET_KEY must be set when DEBUG=false')
@@ -131,12 +141,14 @@ TEMPLATES = [
 
 WSGI_APPLICATION = 'backend.wsgi.application'
 
+REDIS_URL = os.environ.get('REDIS_URL', '').strip()
+
 CHANNEL_LAYERS = {
     'default': {
-        'BACKEND': 'channels_redis.core.RedisChannelLayer' if os.environ.get('REDIS_URL') else 'channels.layers.InMemoryChannelLayer',
+        'BACKEND': 'channels_redis.core.RedisChannelLayer' if REDIS_URL else 'channels.layers.InMemoryChannelLayer',
         'CONFIG': {
-            "hosts": [os.environ.get('REDIS_URL', 'redis://127.0.0.1:6379')],
-        } if os.environ.get('REDIS_URL') else {},
+            "hosts": [REDIS_URL],
+        } if REDIS_URL else {},
     }
 }
 
@@ -144,12 +156,57 @@ CHANNEL_LAYERS = {
 # Database
 # https://docs.djangoproject.com/en/6.0/ref/settings/#databases
 
-DATABASES = {
-    'default': dj_database_url.config(
-        default=f"sqlite:///{BASE_DIR / 'db.sqlite3'}",
-        conn_max_age=600,
-        conn_health_checks=True,
+def _build_database_config(raw_url=None, default_sqlite_path=None):
+    """Build Django database configuration with Neon pooler and remote SSL support."""
+    database_url = (os.environ.get('DATABASE_URL', '') if raw_url is None else raw_url).strip()
+    sqlite_fallback = f"sqlite:///{default_sqlite_path or (BASE_DIR / 'db.sqlite3')}"
+    if not database_url:
+        return dj_database_url.parse(
+            sqlite_fallback,
+            conn_max_age=600,
+            conn_health_checks=True,
+        )
+
+    parsed = urlparse(database_url)
+    is_postgres = parsed.scheme.startswith('postgres')
+    db_host = (parsed.hostname or '').lower()
+    query_params = parse_qs(parsed.query)
+    try:
+        parsed_port = parsed.port
+    except ValueError:
+        parsed_port = None
+
+    is_local_or_internal = (
+        not is_postgres
+        or db_host in {'localhost', '127.0.0.1', '::1', 'db', 'postgres', 'lessonlive-db'}
+        or (db_host.startswith('dpg-') and '.' not in db_host)
     )
+    uses_pooler = is_postgres and ('-pooler.' in db_host or parsed_port == 6543)
+
+    ssl_env = os.environ.get('DB_SSL_REQUIRE', '').strip().lower()
+    if ssl_env in {'true', '1', 'yes'}:
+        ssl_require = True
+    elif ssl_env in {'false', '0', 'no'} or 'sslmode' in query_params:
+        ssl_require = False
+    else:
+        ssl_require = not is_local_or_internal
+
+    conn_max_age_env = os.environ.get('DB_CONN_MAX_AGE', '').strip()
+    conn_max_age = int(conn_max_age_env) if conn_max_age_env else (0 if uses_pooler else 600)
+
+    config = dj_database_url.parse(
+        database_url,
+        conn_max_age=conn_max_age,
+        conn_health_checks=conn_max_age > 0,
+        ssl_require=ssl_require,
+    )
+    if uses_pooler:
+        config['DISABLE_SERVER_SIDE_CURSORS'] = True
+    return config
+
+
+DATABASES = {
+    'default': _build_database_config()
 }
 
 
@@ -233,6 +290,14 @@ SIMPLE_JWT = {
 }
 
 JWT_REFRESH_COOKIE_NAME = os.environ.get('JWT_REFRESH_COOKIE_NAME', 'refresh_token')
-JWT_REFRESH_COOKIE_SECURE = os.environ.get('JWT_REFRESH_COOKIE_SECURE', 'false').lower() == 'true'
-JWT_REFRESH_COOKIE_SAMESITE = os.environ.get('JWT_REFRESH_COOKIE_SAMESITE', 'Lax')
+JWT_REFRESH_COOKIE_SECURE = os.environ.get(
+    'JWT_REFRESH_COOKIE_SECURE',
+    'false' if DEBUG else 'true',
+).lower() == 'true'
+JWT_REFRESH_COOKIE_SAMESITE = os.environ.get(
+    'JWT_REFRESH_COOKIE_SAMESITE',
+    'Lax' if DEBUG else 'None',
+)
 JWT_REFRESH_COOKIE_PATH = os.environ.get('JWT_REFRESH_COOKIE_PATH', '/api/auth/')
+
+CRON_SECRET = os.environ.get('CRON_SECRET', '').strip()

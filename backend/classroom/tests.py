@@ -833,3 +833,95 @@ class AIGatewayAndProviderTests(TestCase):
 		self.assertIn("RuBisCO", content)
 
 
+class DeploymentHardeningTests(TestCase):
+	def test_build_database_config_neon_pooler_and_direct(self):
+		from backend.settings import _build_database_config
+
+		# Neon pooled host without explicit sslmode -> disables server-side cursors, conn_max_age=0, requires SSL
+		pooled_cfg = _build_database_config(
+			raw_url='postgresql://user:pass@ep-cool-123-pooler.us-east-2.aws.neon.tech/neondb'
+		)
+		self.assertEqual(pooled_cfg['ENGINE'], 'django.db.backends.postgresql')
+		self.assertEqual(pooled_cfg['CONN_MAX_AGE'], 0)
+		self.assertFalse(pooled_cfg['CONN_HEALTH_CHECKS'])
+		self.assertTrue(pooled_cfg['DISABLE_SERVER_SIDE_CURSORS'])
+		self.assertEqual(pooled_cfg['OPTIONS'].get('sslmode'), 'require')
+
+		# Neon direct host with explicit sslmode -> keeps conn_max_age=600, server-side cursors intact
+		direct_cfg = _build_database_config(
+			raw_url='postgresql://user:pass@ep-cool-123.us-east-2.aws.neon.tech/neondb?sslmode=require&channel_binding=require'
+		)
+		self.assertEqual(direct_cfg['CONN_MAX_AGE'], 600)
+		self.assertTrue(direct_cfg['CONN_HEALTH_CHECKS'])
+		self.assertFalse(direct_cfg['DISABLE_SERVER_SIDE_CURSORS'])
+		self.assertEqual(direct_cfg['OPTIONS'].get('sslmode'), 'require')
+		self.assertEqual(direct_cfg['OPTIONS'].get('channel_binding'), 'require')
+
+		# Empty DATABASE_URL falls back to SQLite
+		sqlite_cfg = _build_database_config(raw_url='')
+		self.assertEqual(sqlite_cfg['ENGINE'], 'django.db.backends.sqlite3')
+
+	def test_health_check_endpoints(self):
+		for path in ('/', '/healthz/'):
+			res = self.client.get(path)
+			self.assertEqual(res.status_code, 200)
+			self.assertEqual(res.json(), {'status': 'ok'})
+
+	def test_media_served_when_debug_false(self):
+		import os
+		import tempfile
+
+		with tempfile.TemporaryDirectory() as tmp_dir:
+			sample_path = os.path.join(tmp_dir, 'notes.txt')
+			with open(sample_path, 'wb') as handle:
+				handle.write(b'hello lessonlive')
+
+			with override_settings(DEBUG=False, MEDIA_ROOT=tmp_dir, ALLOWED_HOSTS=['*']):
+				res = self.client.get('/media/notes.txt')
+				self.assertEqual(res.status_code, 200)
+				body = b''.join(res.streaming_content) if getattr(res, 'streaming', False) else res.content
+				self.assertEqual(body, b'hello lessonlive')
+
+	@patch('classroom.views.call_command')
+	def test_cron_send_reminders_auth_and_execution(self, mock_call_command):
+		# Method check
+		res_get = self.client.get('/api/classrooms/cron/send-reminders/')
+		self.assertEqual(res_get.status_code, 405)
+
+		# Missing server configuration -> 503
+		with override_settings(CRON_SECRET=''):
+			res_unconfigured = self.client.post('/api/classrooms/cron/send-reminders/')
+			self.assertEqual(res_unconfigured.status_code, 503)
+
+		with override_settings(CRON_SECRET='top-secret-cron-token'):
+			# Invalid / missing secret -> 403
+			res_missing = self.client.post('/api/classrooms/cron/send-reminders/')
+			self.assertEqual(res_missing.status_code, 403)
+
+			res_bad = self.client.post(
+				'/api/classrooms/cron/send-reminders/',
+				HTTP_X_CRON_SECRET='wrong-token',
+			)
+			self.assertEqual(res_bad.status_code, 403)
+			mock_call_command.assert_not_called()
+
+			# Valid X-Cron-Secret header -> 200
+			res_ok_header = self.client.post(
+				'/api/classrooms/cron/send-reminders/',
+				HTTP_X_CRON_SECRET='top-secret-cron-token',
+			)
+			self.assertEqual(res_ok_header.status_code, 200)
+			mock_call_command.assert_called_once()
+
+			mock_call_command.reset_mock()
+
+			# Valid Bearer token -> 200
+			res_ok_bearer = self.client.post(
+				'/api/classrooms/cron/send-reminders/',
+				HTTP_AUTHORIZATION='Bearer top-secret-cron-token',
+			)
+			self.assertEqual(res_ok_bearer.status_code, 200)
+			mock_call_command.assert_called_once()
+
+
+

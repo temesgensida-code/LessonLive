@@ -1,4 +1,5 @@
 import csv
+import hmac
 import io
 import json
 import os
@@ -9,6 +10,7 @@ from urllib.parse import quote
 from django.conf import settings
 from django.contrib.auth.models import User
 from django.core.mail import send_mail
+from django.core.management import call_command
 from django.core.validators import validate_email
 from django.core.exceptions import ValidationError
 from django.db import transaction
@@ -1570,4 +1572,29 @@ def download_classroom_ics(request, class_id):
 	response = HttpResponse(ics_content, content_type='text/calendar; charset=utf-8')
 	response['Content-Disposition'] = f'attachment; filename="{classroom.class_id}_schedule.ics"'
 	return response
+
+
+@csrf_exempt
+def trigger_class_reminders_cron(request):
+	"""Trigger scheduled class reminder dispatch via CRON_SECRET-authenticated POST."""
+	if request.method != 'POST':
+		return JsonResponse({'detail': 'Method not allowed'}, status=405)
+
+	expected_secret = (getattr(settings, 'CRON_SECRET', '') or os.environ.get('CRON_SECRET', '')).strip()
+	if not expected_secret:
+		return JsonResponse({'detail': 'Cron reminder secret is not configured.'}, status=503)
+
+	provided_secret = request.headers.get('X-Cron-Secret', '').strip()
+	if not provided_secret:
+		auth_header = request.headers.get('Authorization', '').strip()
+		if auth_header.startswith('Bearer '):
+			provided_secret = auth_header.split(' ', 1)[1].strip()
+
+	if not provided_secret or not hmac.compare_digest(provided_secret, expected_secret):
+		return JsonResponse({'detail': 'Unauthorized'}, status=403)
+
+	output = io.StringIO()
+	call_command('send_class_reminders', stdout=output)
+	return JsonResponse({'detail': 'Reminder check completed', 'output': output.getvalue().strip()})
+
 

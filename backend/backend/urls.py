@@ -14,29 +14,41 @@ Including another URLconf
     1. Import the include() function: from django.urls import include, path
     2. Add a URL to urlpatterns:  path('blog/', include('blog.urls'))
 """
-from django.contrib import admin
-from django.urls import include, path
-from django.shortcuts import redirect
 from django.conf import settings
+from django.contrib import admin
+from django.http import JsonResponse
+from django.shortcuts import redirect
+from django.urls import include, path, re_path
+from django.views.static import serve
+
+
+def health_check(request):
+    return JsonResponse({'status': 'ok'})
+
 
 def redirect_verify_email(request):
     token = request.GET.get('token', '')
     return redirect(f"{settings.FRONTEND_BASE_URL}/verify-email?token={token}")
 
+
 def redirect_invite(request, token):
     return redirect(f"{settings.FRONTEND_BASE_URL}/invite/{token}")
+
 
 def redirect_reset_password(request):
     token = request.GET.get('token', '')
     return redirect(f"{settings.FRONTEND_BASE_URL}/reset-password?token={token}")
 
+
 urlpatterns = [
+    path('', health_check, name='root-healthz'),
+    path('healthz/', health_check, name='healthz'),
     path('admin/', admin.site.urls),
     path('api/auth/', include('authentication.urls')),
     path('api/classrooms/', include('classroom.urls')),
     path('api/examinations/', include('examination.urls')),
     path('api/ai/', include('classroom.ai.urls')),
-    
+
     # Frontend Redirection Fallbacks
     path('verify-email/', redirect_verify_email),
     path('verify-email', redirect_verify_email),
@@ -46,6 +58,12 @@ urlpatterns = [
     path('reset-password', redirect_reset_password),
 ]
 
-if settings.DEBUG:
-    from django.conf.urls.static import static
-    urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
+def serve_media(request, path):
+    return serve(request, path, document_root=settings.MEDIA_ROOT)
+
+
+media_prefix = settings.MEDIA_URL.lstrip('/')
+if media_prefix:
+    urlpatterns += [
+        re_path(rf'^{media_prefix}(?P<path>.*)$', serve_media),
+    ]

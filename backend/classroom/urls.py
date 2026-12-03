@@ -6,6 +6,7 @@ urlpatterns = [
     path('', views.list_my_classrooms, name='list-my-classrooms'),
     path('enrolled/', views.list_enrolled_classrooms, name='list-enrolled-classrooms'),
     path('create/', views.create_classroom, name='create-classroom'),
+    path('cron/send-reminders/', views.trigger_class_reminders_cron, name='cron-send-reminders'),
     path('<str:class_id>/', views.classroom_detail, name='classroom-detail'),
     path('<str:class_id>/invite/', views.invite_students, name='invite-students'),
     path('<str:class_id>/notes/', views.classroom_notes, name='classroom-notes'),
